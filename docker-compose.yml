@@ -108,19 +108,39 @@ services:
       - animal-hotel-network
 
   minio:
-    image: minio/minio
+    image: pgsty/silo:RELEASE.2026-09-16T00-00-00Z
     container_name: animal-hotel-minio
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
+      - "9000:9000"
       - "9001:9001"
     volumes:
       - minio_data:/data
     networks:
       - animal-hotel-network
-
+  file-storage-service:
+    build:
+      context: ./file-storage-service
+      dockerfile: Dockerfile
+    container_name: animal-hotel-file-storage
+    depends_on:
+      - minio
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      MINIO_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: reports
+    logging:
+      driver: gelf
+      options:
+        gelf-address: "udp://host.docker.internal:12201"
+        tag: "file-storage-service"
+    networks:
+      - animal-hotel-network
 
 networks:
   animal-hotel-network:
