@@ -14,15 +14,30 @@ services:
     networks:
       - animal-hotel-network
 
+  eureka-server:
+    build:
+      context: ./eureka-server
+      dockerfile: Dockerfile
+    container_name: eureka-server
+    ports:
+      - "8761:8761"
+    networks:
+      - animal-hotel-network
+    restart: unless-stopped
+
   animal-service:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: animal-hotel-app
     depends_on:
-      - postgres
+      postgres:
+        condition: service_started
+      eureka-server:
+        condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
     networks:
       - animal-hotel-network
     logging:
@@ -35,11 +50,27 @@ services:
     build:
       context: ./report-service
       dockerfile: Dockerfile
-    container_name: animal-hotel-report
     depends_on:
-      - animal-service
+      animal-service:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
+      postgres:
+        condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER:-animal}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-animal123}
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_LIQUIBASE_ENABLED: "true"
+      SPRING_LIQUIBASE_CHANGE_LOG: classpath:db/changelog/db.changelog-master.yaml
     networks:
       - animal-hotel-network
     logging:
@@ -47,15 +78,22 @@ services:
       options:
         gelf-address: "udp://host.docker.internal:12201"
         tag: "report-service"
-
+  
   gateway:
     build:
       context: ./gateway
       dockerfile: Dockerfile
     container_name: animal-hotel-gateway
     depends_on:
-      - animal-service
-      - report-service
+      eureka-server:
+        condition: service_started
+      animal-service:
+        condition: service_started
+      report-service:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
     ports:
       - "8080:8090"
     networks:
@@ -121,19 +159,49 @@ services:
       - minio_data:/data
     networks:
       - animal-hotel-network
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: animal-hotel-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-animal}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-animal123}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - animal-hotel-network
+
   file-storage-service:
     build:
       context: ./file-storage-service
       dockerfile: Dockerfile
     container_name: animal-hotel-file-storage
     depends_on:
-      - minio
+      minio:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_DEFAULT_USER:-animal}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_DEFAULT_PASS:-animal123}
       MINIO_URL: http://minio:9000
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_BUCKET: reports
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
     logging:
       driver: gelf
       options:
@@ -149,3 +217,4 @@ volumes:
   postgres_data:
   elasticsearch_data:
   minio_data:
+  rabbitmq_data:

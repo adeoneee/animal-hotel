@@ -14,11 +14,11 @@ public class GatewayConfig {
 
                 .route("animal-service", route -> route
                         .path("/api/animals/**")
-                        .uri("http://animal-service:8080"))
+                        .uri("lb://animal-service"))
 
                 .route("report-service", route -> route
                         .path("/api/reports/**")
-                        .uri("http://report-service:8081"))
+                        .uri("lb://report-service"))
 
                 .build();
     }

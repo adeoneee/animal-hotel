@@ -1,127 +1,62 @@
 package com.example.report_service.controller;
 
+import com.example.report_service.dto.ReportSagaStatusResponse;
+import com.example.report_service.dto.ReportStartResult;
 import com.example.report_service.entity.Animal;
+import com.example.report_service.service.ReportSagaService;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
-import org.springframework.core.io.ByteArrayResource;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.client.RestTemplate;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
 import java.util.List;
-import java.util.stream.Collectors;
-
-// НАСТРОИТЬ БАЛАНСИРОВКУ ЧТОБЫ ЕСЛИ У МЕНЯ НЕСКОЛЬКО РЕПОРТ СЕРВИСОВ РАСПРЕДЕЛЯЛОСЬ
 
 @RestController
-@RequestMapping("/api/reports") 
+@RequestMapping("/api/reports")
 public class ReportController {
 
     private static final Logger log =
             LoggerFactory.getLogger(ReportController.class);
 
-    private final RestTemplate restTemplate;
+    private final ReportSagaService reportSagaService;
 
-    public ReportController(RestTemplate restTemplate) {
-        this.restTemplate = restTemplate;
+    public ReportController(ReportSagaService reportSagaService) {
+        this.reportSagaService = reportSagaService;
     }
 
     @GetMapping("/animals")
-    public List<Animal> getAnimalsReport() {
-        log.info("TRACE_CHECK traceId={} spanId={}",
-                MDC.get("traceId"), MDC.get("spanId"));
+    public ResponseEntity<List<Animal>> getAnimalsReport() {
 
-        Animal[] animals = restTemplate.getForObject(
-                "http://animal-service:8080/api/animals",
-                Animal[].class
+        log.info(
+                "TRACE_CHECK traceId={} spanId={}",
+                MDC.get("traceId"),
+                MDC.get("spanId")
         );
 
-        List<Animal> report =
-                animals == null ? List.of() : Arrays.asList(animals);
+        ReportStartResult result =
+                reportSagaService.createAnimalsReport();
 
-        saveReportAsCsv(report);
-
-        return report;
+        return ResponseEntity.ok()
+                .header("X-Saga-Id", result.sagaId())
+                .header("X-Saga-Status", "PENDING")
+                .body(result.animals());
     }
 
-    private void saveReportAsCsv(List<Animal> animals) {
-        StringBuilder csv = new StringBuilder();
-
-        csv.append("id,name,species,ownerName,workerName,")
-                .append("checkInDate,plannedCheckOutDate,")
-                .append("actualCheckOutDate,status\n");
-
-        for (Animal animal : animals) {
-            csv.append(animal.getId()).append(',')
-                    .append(escape(animal.getName())).append(',')
-                    .append(escape(animal.getSpecies())).append(',')
-                    .append(escape(animal.getOwnerName())).append(',')
-                    .append(escape(animal.getWorkerName())).append(',')
-                    .append(escape(animal.getCheckInDate())).append(',')
-                    .append(escape(animal.getPlannedCheckOutDate())).append(',')
-                    .append(escape(animal.getActualCheckOutDate())).append(',')
-                    .append(escape(animal.getStatus())).append('\n');
-        }
-
-        byte[] content = ("\uFEFF" + csv)
-            .getBytes(StandardCharsets.UTF_8);
-
-        ByteArrayResource file = new ByteArrayResource(content) {
-            @Override
-            public String getFilename() {
-                return "animals-report.csv";
-            }
-        };
-
-        HttpHeaders fileHeaders = new HttpHeaders();
-        fileHeaders.setContentType(MediaType.APPLICATION_OCTET_STREAM);
-        fileHeaders.setContentDispositionFormData(
-                "file", "animals-report.csv");
-
-        HttpEntity<ByteArrayResource> fileEntity =
-                new HttpEntity<>(file, fileHeaders);
-
-        MultiValueMap<String, Object> body =
-                new LinkedMultiValueMap<>();
-        body.add("file", fileEntity);
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-
-        HttpEntity<MultiValueMap<String, Object>> request =
-                new HttpEntity<>(body, headers);
-
-        restTemplate.postForEntity(
-                "http://file-storage-service:8082/api/files/csv",
-                request,
-                String.class
-        );
-
-        log.info("CSV report sent to file storage, records={}",
-                animals.size());
+    @GetMapping("/saga/{sagaId}")
+    public ReportSagaStatusResponse getSagaStatus(
+            @PathVariable String sagaId
+    ) {
+        return reportSagaService.getStatus(sagaId);
     }
 
-    private String escape(Object value) {
-        if (value == null) {
-            return "";
-        }
-
-        String text = value.toString();
-
-        if (text.contains(",") || text.contains("\"")
-                || text.contains("\n") || text.contains("\r")) {
-            return "\"" + text.replace("\"", "\"\"") + "\"";
-        }
-
-        return text;
+    @PostMapping("/saga/{sagaId}/compensate")
+    public ResponseEntity<ReportSagaStatusResponse> compensate(
+            @PathVariable String sagaId
+    ) {
+        return ResponseEntity.accepted()
+                .body(reportSagaService.compensate(sagaId));
     }
 }

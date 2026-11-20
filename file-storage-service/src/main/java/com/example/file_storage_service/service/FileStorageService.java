@@ -1,15 +1,15 @@
-
 package com.example.file_storage_service.service;
 
 import io.minio.BucketExistsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
+import io.minio.GetObjectArgs;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 
 @Service
 public class FileStorageService {
@@ -21,7 +21,8 @@ public class FileStorageService {
             @Value("${minio.url}") String url,
             @Value("${minio.access-key}") String accessKey,
             @Value("${minio.secret-key}") String secretKey,
-            @Value("${minio.bucket}") String bucket) {
+            @Value("${minio.bucket}") String bucket
+    ) {
 
         this.minioClient = MinioClient.builder()
                 .endpoint(url)
@@ -31,7 +32,7 @@ public class FileStorageService {
         this.bucket = bucket;
     }
 
-    public void saveCsv(String filename, byte[] content)
+    public void saveCsv(String objectKey, byte[] content)
             throws Exception {
 
         boolean exists = minioClient.bucketExists(
@@ -51,13 +52,24 @@ public class FileStorageService {
         minioClient.putObject(
                 PutObjectArgs.builder()
                         .bucket(bucket)
-                        .object(filename)
+                        .object(objectKey)
                         .stream(
                                 new ByteArrayInputStream(content),
                                 content.length,
                                 -1
                         )
                         .contentType("text/csv")
+                        .build()
+        );
+    }
+
+    public void deleteCsv(String objectKey)
+            throws Exception {
+
+        minioClient.removeObject(
+                RemoveObjectArgs.builder()
+                        .bucket(bucket)
+                        .object(objectKey)
                         .build()
         );
     }
