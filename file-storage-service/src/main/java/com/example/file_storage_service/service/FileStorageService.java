@@ -73,4 +73,15 @@ public class FileStorageService {
                         .build()
         );
     }
+    public byte[] getCsv(String objectKey) throws Exception {
+
+        try (var stream = minioClient.getObject(
+                GetObjectArgs.builder()
+                        .bucket(bucket)
+                        .object(objectKey)
+                        .build()
+        )) {
+                return stream.readAllBytes();
+        }
+    }
 }
